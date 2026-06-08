@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoldBot Trade Journal — {{ date }}</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  body { background: #0d1117; color: #c9d1d9; font-family: 'Segoe UI', sans-serif; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; }
+  .stat-value { font-size: 2rem; font-weight: 700; }
+  .win { color: #3fb950; }
+  .loss { color: #f85149; }
+  .neutral { color: #8b949e; }
+  table thead { background: #21262d; }
+  table td, table th { border-color: #30363d !important; vertical-align: middle; }
+  .badge-win { background: #196c2e; color: #3fb950; }
+  .badge-loss { background: #6e1b1b; color: #f85149; }
+  .badge-be { background: #2d333b; color: #8b949e; }
+  .heatmap-cell { width: 40px; height: 40px; border-radius: 4px; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<div class="container-fluid py-4">
+
+  <!-- Header -->
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h2 class="mb-0">🤖 GoldBot Trade Journal</h2>
+      <small class="text-muted">XAUUSD | Report Date: {{ date }}</small>
+    </div>
+    <div class="text-end">
+      <div class="text-muted small">Balance</div>
+      <div class="stat-value {{ 'win' if stats.total_pnl >= 0 else 'loss' }}">{{ stats.total_pnl | round(2) }}</div>
+    </div>
+  </div>
+
+  <!-- Summary Stats -->
+  <div class="row g-3 mb-4">
+    {% set stat_cards = [
+      ('Trades', stats.total_trades, ''),
+      ('Win Rate', stats.win_rate|string + '%', 'win' if stats.win_rate >= 50 else 'loss'),
+      ('Total P&L', ('+' if stats.total_pnl >= 0 else '') + stats.total_pnl|string, 'win' if stats.total_pnl >= 0 else 'loss'),
+      ('Best Trade', '+' + stats.best_trade|string, 'win'),
+      ('Worst Trade', stats.worst_trade|string, 'loss'),
+      ('Avg R', stats.avg_r_multiple|string + 'R', 'win' if stats.avg_r_multiple >= 1 else 'neutral'),
+      ('Profit Factor', stats.profit_factor|string, 'win' if stats.profit_factor >= 1.5 else 'neutral'),
+      ('Max DD', stats.get('max_dd', 0)|string + '%', 'loss' if stats.get('max_dd', 0) >= 3 else 'neutral'),
+    ] %}
+    {% for label, value, cls in stat_cards %}
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-muted small mb-1">{{ label }}</div>
+        <div class="stat-value {{ cls }}">{{ value }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Equity Curve -->
+  <div class="card p-3 mb-4">
+    <h5 class="mb-3">📈 Equity Curve</h5>
+    <canvas id="equityChart" height="80"></canvas>
+  </div>
+
+  <!-- Breakdown Row -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-4">
+      <div class="card p-3 h-100">
+        <h6>By Session</h6>
+        <canvas id="sessionChart"></canvas>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card p-3 h-100">
+        <h6>By Regime</h6>
+        <canvas id="regimeChart"></canvas>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card p-3 h-100">
+        <h6>By Day of Week</h6>
+        <canvas id="dowChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Heatmap: Hour vs Day -->
+  <div class="card p-3 mb-4">
+    <h5 class="mb-3">🕐 P&L Heatmap (Hour × Day)</h5>
+    <div id="heatmapContainer" class="overflow-auto">
+      {{ heatmap_html | safe }}
+    </div>
+  </div>
+
+  <!-- Trade Table -->
+  <div class="card p-3">
+    <h5 class="mb-3">📋 Trade Log ({{ trades | length }} trades)</h5>
+    <div class="table-responsive">
+      <table class="table table-dark table-hover table-sm">
+        <thead>
+          <tr>
+            <th>Date</th><th>Time</th><th>Dir</th><th>Lots</th>
+            <th>Entry</th><th>SL</th><th>TP</th><th>Exit</th>
+            <th>P&L</th><th>R</th><th>Result</th><th>Score</th>
+            <th>Reason</th><th>Regime</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trades %}
+          {% set badge = 'badge-win' if t.result == 'WIN' else ('badge-loss' if t.result == 'LOSS' else 'badge-be') %}
+          <tr>
+            <td>{{ t.date }}</td>
+            <td>{{ t.time }}</td>
+            <td><span class="{{ 'win' if t.direction == 'BUY' else 'loss' }}"><b>{{ t.direction }}</b></span></td>
+            <td>{{ t.lots }}</td>
+            <td>{{ t.entry }}</td>
+            <td>{{ t.sl }}</td>
+            <td>{{ t.tp2 }}</td>
+            <td>{{ t.exit or '—' }}</td>
+            <td class="{{ 'win' if (t.pnl or 0) >= 0 else 'loss' }}">
+              {{ ('+' if (t.pnl or 0) >= 0 else '') + (t.pnl or 0)|string }}
+            </td>
+            <td>{{ t.r_multiple or '—' }}</td>
+            <td><span class="badge {{ badge }}">{{ t.result }}</span></td>
+            <td>{{ t.score }}</td>
+            <td class="text-muted small">{{ t.reason }}</td>
+            <td class="text-muted small">{{ t.session }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const chartDefaults = {
+  responsive: true,
+  plugins: { legend: { labels: { color: '#c9d1d9' } } },
+  scales: {
+    x: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+    y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } }
+  }
+};
+
+// Equity curve
+const equityData = {{ equity_curve | tojson }};
+new Chart(document.getElementById('equityChart'), {
+  type: 'line',
+  data: {
+    labels: equityData.labels,
+    datasets: [{
+      label: 'Equity',
+      data: equityData.values,
+      borderColor: '#3fb950',
+      backgroundColor: 'rgba(63,185,80,0.08)',
+      fill: true,
+      tension: 0.3,
+      pointRadius: 2,
+    }]
+  },
+  options: { ...chartDefaults }
+});
+
+// Session breakdown
+const sessionData = {{ session_data | tojson }};
+new Chart(document.getElementById('sessionChart'), {
+  type: 'doughnut',
+  data: {
+    labels: sessionData.labels,
+    datasets: [{ data: sessionData.wins, backgroundColor: ['#3fb950','#2ea043','#196c2e','#0d4618'] }]
+  },
+  options: { plugins: { legend: { labels: { color: '#c9d1d9' } } } }
+});
+
+// Regime breakdown
+const regimeData = {{ regime_data | tojson }};
+new Chart(document.getElementById('regimeChart'), {
+  type: 'bar',
+  data: {
+    labels: regimeData.labels,
+    datasets: [
+      { label: 'Wins', data: regimeData.wins, backgroundColor: '#3fb950' },
+      { label: 'Losses', data: regimeData.losses, backgroundColor: '#f85149' }
+    ]
+  },
+  options: { ...chartDefaults, plugins: { legend: { labels: { color: '#c9d1d9' } } } }
+});
+
+// Day of week
+const dowData = {{ dow_data | tojson }};
+new Chart(document.getElementById('dowChart'), {
+  type: 'bar',
+  data: {
+    labels: dowData.labels,
+    datasets: [{ label: 'P&L', data: dowData.pnl, backgroundColor: dowData.pnl.map(v => v >= 0 ? '#3fb950' : '#f85149') }]
+  },
+  options: { ...chartDefaults, plugins: { legend: { display: false } } }
+});
+</script>
+</body>
+</html>
